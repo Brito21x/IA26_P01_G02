@@ -175,9 +175,24 @@ class VehicleAssignmentCSP:
         reqs = requests if requests is not None else problem.requests
         self.req_map: Dict[int, Request] = {r.item_id: r for r in reqs}
         self.weights: Dict[int, float] = {r.item_id: r.weight_kg for r in reqs}
-        self.variables: List[int] = sorted(
-            self.weights, key=lambda x: self.weights[x], reverse=True
-        )
+        if check_time_windows:
+            dest_weights: Dict[Tuple[int, object], float] = defaultdict(float)
+            for r in reqs:
+                dest_weights[(r.dest_id, r.delivery_start.date())] += r.weight_kg
+            # Agrupa por (destino, dia de entrega) para evitar dividir o mesmo cliente
+            self.variables: List[int] = sorted(
+                self.weights,
+                key=lambda x: (
+                    dest_weights[(self.req_map[x].dest_id, self.req_map[x].delivery_start.date())],
+                    self.req_map[x].dest_id,
+                    self.weights[x],
+                ),
+                reverse=True,
+            )
+        else:
+            self.variables: List[int] = sorted(
+                self.weights, key=lambda x: self.weights[x], reverse=True
+            )
         self.vehicle_ids: List[int] = list(problem.vehicles.keys())
         self.capacities: Dict[int, float] = {
             vid: v.capacity_kg for vid, v in problem.vehicles.items()
@@ -258,11 +273,21 @@ class VehicleAssignmentCSP:
         w = self.weights[var]
         req = self.req_map[var]
 
-        # Best-fit: primeiro os veículos com menos espaço livre onde ainda cabe
-        candidates = sorted(
-            (vid for vid in self.domains[var] if free[vid] + EPS >= w),
-            key=lambda vid: free[vid],
-        )
+        # Afinidade de destino + Best-fit: prefere veículo que já sirva este destino no mesmo dia de entrega
+        if self.check_time_windows:
+            target_key = (req.dest_id, req.delivery_start.date())
+            candidates = sorted(
+                (vid for vid in self.domains[var] if free[vid] + EPS >= w),
+                key=lambda vid: (
+                    0 if any((r.dest_id, r.delivery_start.date()) == target_key for r in assigned_reqs[vid]) else 1,
+                    free[vid],
+                ),
+            )
+        else:
+            candidates = sorted(
+                (vid for vid in self.domains[var] if free[vid] + EPS >= w),
+                key=lambda vid: free[vid],
+            )
 
         tried = set()  # quebra de simetria (apenas sem janelas temporais)
         for val in candidates:

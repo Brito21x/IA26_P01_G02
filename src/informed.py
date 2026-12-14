@@ -168,8 +168,20 @@ def greedy_search(
                     message="Janela temporal violada durante a procura Greedy.",
                     start_time=init_time,
                 )
+            # Prefere candidatos que não tornem nenhuma paragem restante inatingível (1-step forward check)
+            fc_cands = []
+            for loc, t_start in feasible_cands:
+                t_next = t_start + timedelta(minutes=service_time_min)
+                if all(
+                    max(t_next + timedelta(minutes=problem.get_travel_time(loc, o)), time_windows[o][0])
+                    <= time_windows[o][1]
+                    for o in rem_sorted
+                    if o != loc
+                ):
+                    fc_cands.append((loc, t_start))
+            pool = fc_cands if fc_cands else feasible_cands
             best, best_start = min(
-                feasible_cands,
+                pool,
                 key=lambda item: problem.get_distance(current, item[0])
                 + heuristic(problem, item[0], [x for x in rem_sorted if x != item[0]]),
             )
